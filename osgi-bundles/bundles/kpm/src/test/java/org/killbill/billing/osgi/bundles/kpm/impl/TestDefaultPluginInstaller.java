@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import org.killbill.billing.osgi.bundles.kpm.KPMPluginException;
 import org.killbill.billing.osgi.bundles.kpm.KpmProperties;
 import org.killbill.billing.osgi.bundles.kpm.PluginFileService;
 import org.killbill.billing.osgi.bundles.kpm.TestUtils;
@@ -103,6 +104,35 @@ public class TestDefaultPluginInstaller {
         Assert.assertFalse(Files.exists(uninstalledPluginDir));
         Assert.assertFalse(Files.exists(uninstalledPluginJar));
         Assert.assertTrue(Files.exists(symlinkAfterUninstall));
+    }
+
+    @Test(groups = "fast")
+    public void testUninstallWithoutVersion() {
+        beforeTestUninstall();
+
+        final Path pluginKeyDir = Path.of(bundleInstallDir.toString(), "plugins", "java", "superjar-plugin");
+
+        // Uninstall with null version -> removes latest (1.0.2), SET_DEFAULT moves to 1.0.1
+        final Path nextAfterFirst = pluginInstaller.uninstall("superjar", null);
+        Assert.assertEquals(nextAfterFirst, pluginKeyDir.resolve("1.0.1"));
+        Assert.assertFalse(Files.exists(pluginKeyDir.resolve("1.0.2")));
+        Assert.assertTrue(Files.exists(pluginKeyDir.resolve(SET_DEFAULT_NAME).resolve("superjar-plugin-1.0.1.jar")));
+
+        // Uninstall with empty version -> removes 1.0.1, SET_DEFAULT moves to 1.0.0
+        final Path nextAfterSecond = pluginInstaller.uninstall("superjar", "");
+        Assert.assertEquals(nextAfterSecond, pluginKeyDir.resolve("1.0.0"));
+        Assert.assertFalse(Files.exists(pluginKeyDir.resolve("1.0.1")));
+        Assert.assertTrue(Files.exists(pluginKeyDir.resolve(SET_DEFAULT_NAME).resolve("superjar-plugin-1.0.0.jar")));
+
+        // Uninstall last remaining version with blank version -> removes plugin directory completely
+        final Path nextAfterThird = pluginInstaller.uninstall("superjar", "   ");
+        Assert.assertNull(nextAfterThird);
+        Assert.assertFalse(Files.exists(pluginKeyDir));
+    }
+
+    @Test(groups = "fast", expectedExceptions = KPMPluginException.class)
+    public void testUninstallWithoutVersionWhenNotInstalled() {
+        pluginInstaller.uninstall("nonexistent", null);
     }
 
     private void beforeTestUninstall() {

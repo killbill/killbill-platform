@@ -54,6 +54,7 @@ public class DefaultPluginManager implements PluginManager {
     private final AvailablePluginsComponentsFactory availablePluginsComponentsFactory;
     private final CoordinateBasedPluginDownloader pluginDownloader;
     private final UrlResolverFactory urlResolverFactory;
+    private final PluginFileService pluginFileService;
     private final PluginInstaller pluginInstaller;
     private final String adminUsername;
     private final String adminPassword;
@@ -65,7 +66,8 @@ public class DefaultPluginManager implements PluginManager {
         this.httpClient = createHttpClient(kpmProperties);
         this.availablePluginsComponentsFactory = new AvailablePluginsComponentsFactory(killbillApi, httpClient, kpmProperties);
         this.pluginDownloader = createCoordinateBasedPluginDownloader(kpmProperties);
-        this.pluginInstaller = new DefaultPluginInstaller(new DefaultPluginFileService(kpmProperties));
+        this.pluginFileService = new DefaultPluginFileService(kpmProperties);
+        this.pluginInstaller = new DefaultPluginInstaller(pluginFileService);
 
         this.adminUsername = kpmProperties.getKillbillAdminUsername();
         this.adminPassword = kpmProperties.getKillbillAdminPassword();
@@ -257,8 +259,15 @@ public class DefaultPluginManager implements PluginManager {
         logger.info("Starting uninstallation of plugin: pluginKey={}, version={}", pluginKey, version);
 
         try {
+            final String effectiveVersion = (version == null || version.isBlank()) ?
+                                            pluginFileService.getLatestInstalledVersion(pluginKey) :
+                                            version;
+            if (effectiveVersion == null || effectiveVersion.isBlank()) {
+                throw new KPMPluginException("No installed version found for plugin " + pluginKey);
+            }
+
             // Uninstall from bundlesPath
-            final Path nextPluginByKey = pluginInstaller.uninstall(pluginKey, version);
+            final Path nextPluginByKey = pluginInstaller.uninstall(pluginKey, effectiveVersion);
             // Update plugin_identifiers.json
             final String nextPluginVersion = (nextPluginByKey == null || nextPluginByKey.getFileName() == null) ?
                                              null :
@@ -272,9 +281,9 @@ public class DefaultPluginManager implements PluginManager {
             }
 
             // What if notifyFileSystemChange() implementation fails? Like, wrong username/password?
-            notifyFileSystemChange(PluginStateChange.DISABLED, pluginKey, version);
+            notifyFileSystemChange(PluginStateChange.DISABLED, pluginKey, effectiveVersion);
 
-            logger.info("Successfully uninstalled plugin: pluginKey={}, version={}", pluginKey, version);
+            logger.info("Successfully uninstalled plugin: pluginKey={}, version={}", pluginKey, effectiveVersion);
         } catch (final Exception e) {
             logger.error("Error uninstalling plugin: pluginKey={}, version={}, error={}", pluginKey, version, e.getMessage(), e);
             throw new KPMPluginException("Uninstallation failed for plugin " + pluginKey, e);

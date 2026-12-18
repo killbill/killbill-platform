@@ -78,15 +78,22 @@ class DefaultPluginInstaller implements PluginInstaller {
         logger.info("Starting uninstallation of plugin: {} version: {}", pluginKey, pluginVersion);
 
         try {
-            final PluginNamingResolver namingResolver = PluginNamingResolver.of(pluginKey, pluginVersion);
+            final String effectiveVersion = (pluginVersion == null || pluginVersion.isBlank()) ?
+                                            pluginFileService.getLatestInstalledVersion(pluginKey) :
+                                            pluginVersion;
+            if (effectiveVersion == null || effectiveVersion.isBlank()) {
+                throw new KPMPluginException(String.format("Cannot uninstall: %s. No installed version found", pluginKey));
+            }
+
+            final PluginNamingResolver namingResolver = PluginNamingResolver.of(pluginKey, effectiveVersion);
             // Example value: <bundlesPath>/plugins/java/some-plugins/1.2.3/
-            final Path pluginDirectory = pluginFileService.getPluginDirByPluginKeyAndVersion(pluginKey, pluginVersion);
+            final Path pluginDirectory = pluginFileService.getPluginDirByPluginKeyAndVersion(pluginKey, effectiveVersion);
             // Example value: <bundlesPath>/plugins/java/some-plugins/1.2.3/some-plugins-1.2.3.jar
             final Path pluginFile = pluginDirectory.resolve(namingResolver.getPluginJarFileName());
             // Example value: <bundlesPath>/plugins/java/some-plugins/
             final Path parentOfPluginDir = pluginDirectory.getParent();
 
-            logger.debug("Uninstalling plugin: {} version: {}. Exists? dir: {}, file: {}", pluginKey, pluginVersion, Files.exists(pluginDirectory), Files.exists(pluginFile));
+            logger.debug("Uninstalling plugin: {} version: {}. Exists? dir: {}, file: {}", pluginKey, effectiveVersion, Files.exists(pluginDirectory), Files.exists(pluginFile));
 
             FilesUtils.deleteRecursively(pluginDirectory);
             logger.info("Deleted plugin directory: {}", pluginDirectory);

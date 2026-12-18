@@ -20,8 +20,11 @@ package org.killbill.billing.osgi.bundles.kpm.impl;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 
 import org.killbill.billing.osgi.bundles.kpm.KpmProperties;
 import org.killbill.billing.osgi.bundles.kpm.PluginFileService;
@@ -58,10 +61,50 @@ public class DefaultPluginFileService implements PluginFileService {
     }
 
     @Override
+    public Path getPluginDirByPluginKey(@Nonnull final String pluginKey) {
+        final PluginNamingResolver pluginNamingResolver = PluginNamingResolver.of(pluginKey);
+        final String pluginName = pluginNamingResolver.getPluginName();
+        return Path.of(bundlesPath.toString(), "plugins", "java", pluginName);
+    }
+
+    @Override
     public Path getPluginDirByPluginKeyAndVersion(@Nonnull final String pluginKey, @Nonnull final String pluginVersion) {
         final PluginNamingResolver pluginNamingResolver = PluginNamingResolver.of(pluginKey, pluginVersion);
-        final String pluginName = pluginNamingResolver.getPluginName();
         final String fixedVersion = pluginNamingResolver.getPluginVersion();
-        return Path.of(bundlesPath.toString(), "plugins", "java", pluginName, fixedVersion);
+        return getPluginDirByPluginKey(pluginKey).resolve(fixedVersion);
+    }
+
+    @Override
+    @Nullable
+    public String getLatestInstalledVersion(@Nonnull final String pluginKey) throws IOException {
+        final Path pluginDir = getPluginDirByPluginKey(pluginKey);
+        if (!Files.isDirectory(pluginDir)) {
+            return null;
+        }
+
+        final Path defaultSymlink = pluginDir.resolve(DEFAULT_SYMLINK_NAME);
+        if (Files.isSymbolicLink(defaultSymlink) && Files.isDirectory(defaultSymlink)) {
+            final Path resolvedDir = defaultSymlink.toRealPath();
+            final Path realPluginDir = pluginDir.toRealPath();
+            if (realPluginDir.equals(resolvedDir.getParent())) {
+                final Path versionDirName = resolvedDir.getFileName();
+                if (versionDirName != null) {
+                    return versionDirName.toString();
+                }
+            }
+        }
+
+        try (final Stream<Path> stream = Files.list(pluginDir)) {
+            return stream
+                    .filter(path -> {
+                        final Path fileName = path.getFileName();
+                        return fileName != null && !DEFAULT_SYMLINK_NAME.equals(fileName.toString());
+                    })
+                    .filter(Files::isDirectory)
+                    .max(Comparator.naturalOrder())
+                    .map(Path::getFileName)
+                    .map(Path::toString)
+                    .orElse(null);
+        }
     }
 }

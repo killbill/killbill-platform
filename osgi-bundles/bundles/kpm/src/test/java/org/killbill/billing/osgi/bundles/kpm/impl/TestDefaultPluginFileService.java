@@ -68,5 +68,37 @@ public class TestDefaultPluginFileService {
         Assert.assertTrue(Files.isSymbolicLink(symlink));
         Assert.assertEquals(Files.readSymbolicLink(symlink), pluginDirectory);
     }
+
+    @Test(groups = "fast")
+    public void testGetLatestInstalledVersion() throws IOException {
+        final Path tempBundleDir = Files.createTempDirectory("test-kpm-file-service");
+        try {
+            final DefaultPluginFileService service = new DefaultPluginFileService(TestUtils.getKpmProperties(tempBundleDir.toString()));
+
+            Assert.assertNull(service.getLatestInstalledVersion("superjar"));
+
+            final Path dir100 = service.createPluginDirectory("superjar", "1.0.0");
+            final Path dir101 = service.createPluginDirectory("superjar", "1.0.1");
+            final Path dir102 = service.createPluginDirectory("superjar", "1.0.2");
+
+            // Without SET_DEFAULT symlink, falls back to the latest version directory
+            Assert.assertEquals(service.getLatestInstalledVersion("superjar"), "1.0.2");
+
+            // With SET_DEFAULT symlink pointing to 1.0.1, prefers SET_DEFAULT target
+            service.createSymlink(dir101);
+            Assert.assertEquals(service.getLatestInstalledVersion("superjar"), "1.0.1");
+
+            // After updating SET_DEFAULT to 1.0.0, resolves 1.0.0
+            service.createSymlink(dir100);
+            Assert.assertEquals(service.getLatestInstalledVersion("superjar"), "1.0.0");
+
+            // Removing dir100 leaves a dangling symlink; falls back to highest remaining directory (1.0.2)
+            FilesUtils.deleteRecursively(dir100);
+            Assert.assertTrue(Files.exists(dir102));
+            Assert.assertEquals(service.getLatestInstalledVersion("superjar"), "1.0.2");
+        } finally {
+            FilesUtils.deleteRecursively(tempBundleDir);
+        }
+    }
 }
 
