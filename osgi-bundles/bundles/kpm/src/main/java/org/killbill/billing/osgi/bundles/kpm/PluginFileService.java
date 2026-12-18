@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 
 public interface PluginFileService {
 
@@ -57,5 +58,17 @@ public interface PluginFileService {
      */
     void createSymlink(@Nonnull final Path pluginDirectory) throws IOException;
 
+    Path getPluginDirByPluginKey(@Nonnull final String pluginKey);
+
     Path getPluginDirByPluginKeyAndVersion(@Nonnull final String pluginKey, @Nonnull final String pluginVersion);
+
+    /**
+     * Resolve the currently installed version to target when no explicit version is provided.
+     * Prefers the version referenced by the {@code SET_DEFAULT} symlink, falling back to the
+     * latest installed version directory under the plugin directory.
+     *
+     * @return the resolved installed version, or {@code null} if no version is installed for {@code pluginKey}
+     */
+    @Nullable
+    String getLatestInstalledVersion(@Nonnull final String pluginKey) throws IOException;
 }

@@ -17,14 +17,22 @@
 
 package org.killbill.billing.osgi.bundles.kpm.impl;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Properties;
+import java.util.Set;
 
+import org.killbill.billing.osgi.api.PluginStateChange;
+import org.killbill.billing.osgi.api.PluginsInfoApi;
 import org.killbill.billing.osgi.bundles.kpm.KPMPluginException;
 import org.killbill.billing.osgi.bundles.kpm.KpmProperties;
 import org.killbill.billing.osgi.bundles.kpm.PluginIdentifiersDAO;
+import org.killbill.billing.osgi.bundles.kpm.PluginIdentifiersDAO.PluginIdentifiersModel;
 import org.killbill.billing.osgi.bundles.kpm.PluginManager.GetAvailablePluginsModel;
 import org.killbill.billing.osgi.bundles.kpm.TestUtils;
 import org.killbill.billing.osgi.libs.killbill.OSGIKillbillAPI;
+import org.killbill.billing.security.api.SecurityApi;
 import org.killbill.billing.util.nodes.KillbillNodesApi;
 import org.killbill.billing.util.nodes.NodeInfo;
 import org.mockito.Mockito;
@@ -79,6 +87,56 @@ public class TestDefaultPluginManager {
         Assert.assertEquals(result.getKillbillArtifactsVersion().getKillbill(), "0.0.0");
         // will return PluginsDirectoryDAO.NONE
         Assert.assertTrue(result.getAvailablePlugins().isEmpty());
+    }
+
+    @Test(groups = "fast")
+    public void testUninstallWithoutVersion() throws IOException {
+        final Path tempBundleDir = Files.createTempDirectory("test-kpm-plugin-manager");
+        try {
+            final SecurityApi securityApi = Mockito.mock(SecurityApi.class);
+            final PluginsInfoApi pluginsInfoApi = Mockito.mock(PluginsInfoApi.class);
+            final OSGIKillbillAPI osgiKillbillAPI = Mockito.mock(OSGIKillbillAPI.class);
+            Mockito.when(osgiKillbillAPI.getSecurityApi()).thenReturn(securityApi);
+            Mockito.when(osgiKillbillAPI.getPluginsInfoApi()).thenReturn(pluginsInfoApi);
+
+            final KpmProperties kpmProperties = TestUtils.getKpmProperties(tempBundleDir.toString());
+            final DefaultPluginManager manager = new DefaultPluginManager(osgiKillbillAPI, kpmProperties);
+            final DefaultPluginFileService fileService = new DefaultPluginFileService(kpmProperties);
+            final DefaultPluginInstaller installer = new DefaultPluginInstaller(fileService);
+            final FileBasedPluginIdentifiersDAO identifiersDAO = new FileBasedPluginIdentifiersDAO(kpmProperties);
+
+            final Path downloadedFile = TestUtils.getTestPath("plugins", "uri-installer-test", "temp", "downloaded-file-jar.txt");
+            installer.install(downloadedFile, "superjar", "1.0.0");
+            identifiersDAO.add("superjar", "1.0.0");
+            installer.install(downloadedFile, "superjar", "1.0.1");
+            identifiersDAO.add("superjar", "1.0.1");
+
+            // First uninstall without version removes latest (1.0.1) and updates plugin_identifiers.json to 1.0.0
+            manager.uninstall("superjar", null);
+            Assert.assertFalse(Files.exists(fileService.getPluginDirByPluginKeyAndVersion("superjar", "1.0.1")));
+            Assert.assertTrue(Files.exists(fileService.getPluginDirByPluginKeyAndVersion("superjar", "1.0.0")));
+            final Set<PluginIdentifiersModel> identifiersAfterFirst = identifiersDAO.getPluginIdentifiers();
+            Assert.assertEquals(identifiersAfterFirst.size(), 1);
+            Assert.assertEquals(identifiersAfterFirst.iterator().next().getPluginIdentifier().getVersion(), "1.0.0");
+            Mockito.verify(pluginsInfoApi).notifyOfStateChanged(PluginStateChange.DISABLED, "superjar", "superjar-plugin", "1.0.1", null);
+
+            // Second uninstall without version removes last version (1.0.0) and removes entry from plugin_identifiers.json
+            manager.uninstall("superjar", null);
+            Assert.assertFalse(Files.exists(fileService.getPluginDirByPluginKey("superjar")));
+            Assert.assertTrue(identifiersDAO.getPluginIdentifiers().isEmpty());
+            Mockito.verify(pluginsInfoApi).notifyOfStateChanged(PluginStateChange.DISABLED, "superjar", "superjar-plugin", "1.0.0", null);
+
+            // Third uninstall when no version exists throws KPMPluginException without notifying
+            try {
+                manager.uninstall("superjar", null);
+                Assert.fail("Expected KPMPluginException when uninstalling non-installed plugin without version");
+            } catch (final KPMPluginException expected) {
+                Assert.assertTrue(expected.getMessage().contains("superjar"));
+            }
+            Mockito.verifyNoMoreInteractions(pluginsInfoApi);
+        } finally {
+            FilesUtils.deleteRecursively(tempBundleDir);
+        }
     }
 
 }
